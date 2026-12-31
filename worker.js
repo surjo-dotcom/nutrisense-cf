@@ -16,14 +16,18 @@ async function ai(req, env) {
   const contents = messages.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: String(m.content) }] }));
   if (image) contents[0].parts.unshift({ inline_data: { mime_type: "image/jpeg", data: image } });
 
-  const model = env.GEMINI_MODEL || "gemini-3.8-flash";
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": key, "content-type": "application/json" },
-    body: JSON.stringify({ contents, generationConfig: { maxOutputTokens: 12000, ...(image && { responseMimeType: "application/json" }) } })
-  });
-  if (r.status === 429) return reply(429, { error: "The free AI limit is used up. Please try again later." });
-  if (!r.ok) { console.log(r.status, await r.text()); return reply(502, { error: "AI is not available right now." }); }
+  const models = [env.GEMINI_MODEL, "gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"].filter(Boolean);
+  const body_ = JSON.stringify({ contents, generationConfig: { maxOutputTokens: 12000, ...(image && { responseMimeType: "application/json" }) } });
+  let r, why = "";
+  for (const model of models) {
+    r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST", headers: { "x-goog-api-key": key.trim(), "content-type": "application/json" }, body: body_ });
+    if (r.ok) break;
+    const e = await r.json().catch(() => ({}));
+    why = `${r.status}: ${String(e.error?.message || "unknown").slice(0, 160)}`;
+    console.log(model, why);
+  }
+  if (!r.ok) return reply(502, { error: "Google AI error " + why });
   const data = await r.json();
   const text = (data.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("");
   return text ? reply(200, { text }) : reply(502, { error: "AI could not read that. Please try another photo." });
